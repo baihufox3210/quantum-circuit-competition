@@ -5,6 +5,10 @@
     "1": 736,
     "2": 2
   },
+  "max_quotient_degree_histogram": {
+    "1": 101662,
+    "2": 738
+  },
   "mean_quotients": 31.028662109375,
   "simulated_repetition_factors": {
     "0": 2.040250834542573,

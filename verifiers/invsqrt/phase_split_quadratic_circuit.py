@@ -26,7 +26,7 @@ SCALES = (28, 20, 9)
 FRACTION_BITS = SCALES[0] + EXPONENT_BITS
 
 
-def _coefficient_table() -> list[list[int]]:
+def _coefficient_table(scales: tuple[int, int, int] = SCALES) -> list[list[int]]:
     """Quantize each interpolant and center the error from truncated products."""
     interval_count = 1 << INTERVAL_BITS
     interval_width = 1 / interval_count
@@ -52,11 +52,11 @@ def _coefficient_table() -> list[list[int]]:
             ).convert(kind=Polynomial)
             c0, c1, c2 = [
                 round(abs(float(coefficient)) * 2**scale)
-                for coefficient, scale in zip(poly.coef, SCALES)
+                for coefficient, scale in zip(poly.coef, scales)
             ]
-            slope = c1 - multiply_rows(c2, SCALES[1] - SCALES[2])
-            correction = multiply_rows(slope, SCALES[0] - SCALES[1])
-            exact = 2**SCALES[0] * factor / np.sqrt(left + offsets / 2**MANTISSA_BITS)
+            slope = c1 - multiply_rows(c2, scales[1] - scales[2])
+            correction = multiply_rows(slope, scales[0] - scales[1])
+            exact = 2**scales[0] * factor / np.sqrt(left + offsets / 2**MANTISSA_BITS)
             error = c0 - correction - exact
             c0 -= round(float((error.min() + error.max()) / 2))
             table.append([c0, c1, c2])
@@ -168,7 +168,8 @@ def _normalize_measured(builder: km.CircuitBuilder, inverse: bool,
             builder.left_rotate(x, width, control=shift[bit])
 
 
-def build_circuit(*, measured_normalization: bool = False) -> km.Circuit:
+def build_circuit(*, measured_normalization: bool = False,
+                  curvature_bits: int = SCALES[2]) -> km.Circuit:
     """Construct the submitted circuit for the 22-bit benchmark."""
     builder = km.CircuitBuilder()
     x = builder.create_quantum_register(MANTISSA_BITS + 1, name='x')
@@ -185,14 +186,15 @@ def build_circuit(*, measured_normalization: bool = False) -> km.Circuit:
     builder.x(parity)
     address = x[-INTERVAL_BITS - 1:-1] + parity
 
-    table = _coefficient_table()
+    scales = (*SCALES[:2], curvature_bits)
+    table = _coefficient_table(scales)
     widths = [max(column).bit_length() for column in zip(*table)]
     # Bias the low part of c1 upward and the high part downward by one
     # unit of the split. The low part can absorb the full inner product.
     largest_c2 = max(row[2] for row in table)
     low_product_bound = sum(
         largest_c2 << shift if shift >= 0 else largest_c2 >> -shift
-        for shift in (SCALES[1] - SCALES[2] - bit
+        for shift in (scales[1] - scales[2] - bit
                       for bit in range(INTERVAL_BITS + 1, MANTISSA_BITS + 1))
     )
     carry_position = low_product_bound.bit_length()
@@ -219,7 +221,7 @@ def build_circuit(*, measured_normalization: bool = False) -> km.Circuit:
         scratch = builder.alloc_qubits(len(low_slope))
         _truncated_product(
             builder, x, c2, low_slope, scratch,
-            scale_delta=SCALES[1] - SCALES[2], inverse=inverse, clean_target=False,
+            scale_delta=scales[1] - scales[2], inverse=inverse, clean_target=False,
         )
         builder.free(scratch)
 
@@ -261,8 +263,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output')
     parser.add_argument('--measured-normalization', action='store_true')
+    parser.add_argument('--curvature-bits', type=int, choices=(8, 9), default=SCALES[2])
     args = parser.parse_args()
-    circuit = build_circuit(measured_normalization=args.measured_normalization)
+    circuit = build_circuit(measured_normalization=args.measured_normalization,
+                            curvature_bits=args.curvature_bits)
     circuit.to_file(args.output, format='kmb')
     print(f'{circuit.num_qubits} qubits, {circuit.operation_statistics().num_toffoli_like} Toffolis')
 
