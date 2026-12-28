@@ -1,0 +1,17 @@
+{
+  "status": "PASS",
+  "score": 58535.668256310724,
+  "toffoli_equivalent": 1625.9907848975201,
+  "toffoli_count": 1386.9393930400083,
+  "max_toffoli_count": 1506,
+  "t_count": 5.501541430984103,
+  "rotation_count": 33.0,
+  "rotation_eps": 2.304298946563805e-13,
+  "num_qubits": 36,
+  "reaction_depth": 2147,
+  "num_ops": 32627,
+  "verified_shots": 3133452,
+  "worst_error_over_tolerance": 0.9987437422238269,
+  "worst_x": 957,
+  "circuit_sha256": "24a6c481e9b7a7262ef21e1a6dba96dcc2ad42c254f2de14f50028c4a1c6e6e8"
+}

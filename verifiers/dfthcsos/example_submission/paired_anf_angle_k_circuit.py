@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import shutil
 
@@ -80,6 +80,32 @@ def _monomial(builder: km.CircuitBuilder, address: km.array, mask: int) -> Itera
     builder.free(target)
 
 
+@contextmanager
+def _cached_monomials(
+    builder: km.CircuitBuilder, address: km.array, stop: int,
+) -> Iterator[dict[int, km.q]]:
+    """Hold a prefix of monomials, computing each from an earlier one."""
+    workspace = builder.alloc_qubits(stop - 1 - len(address))
+    available = iter(workspace)
+    monomials: dict[int, km.q] = {}
+    steps = []
+    for mask in range(1, stop):
+        bit = mask & -mask
+        rest = mask ^ bit
+        if rest:
+            result = next(available)
+            left, right = monomials[bit], monomials[rest]
+            builder.init_and(left, right, result)
+            steps.append((left, right, result))
+        else:
+            result = address[bit.bit_length() - 1]
+        monomials[mask] = result
+    yield monomials
+    for left, right, result in reversed(steps):
+        builder.del_and(left, right, result)
+    builder.free(workspace)
+
+
 def build_paired_anf_circuit(
     delta: np.ndarray, brot: int, *, low_bits: int = 6, qubit_cap: int = 128,
     compress_outputs: bool = False,
@@ -126,22 +152,6 @@ def build_paired_anf_circuit(
 
     change_output_basis(relations)
     lo, hi = selection[:low_bits], selection[low_bits:]
-    high_masks = range(1, high_size)
-    high_register = builder.alloc_qubits(high_size - 1 - high_bits)
-    high_monomials: dict[int, km.q] = {}
-    high_steps = []
-    allocated = iter(high_register)
-    for mask in high_masks:
-        bit = mask & -mask
-        rest = mask ^ bit
-        if rest:
-            result = next(allocated)
-            left, right = high_monomials[bit], high_monomials[rest]
-            builder.init_and(left, right, result)
-            high_steps.append((left, right, result))
-        else:
-            result = hi[bit.bit_length() - 1]
-        high_monomials[mask] = result
 
     def high_controls(column: np.ndarray) -> km.array:
         return km.array([high_monomials[int(mask)] for mask in np.flatnonzero(column) if mask])
@@ -150,10 +160,7 @@ def build_paired_anf_circuit(
         if len(controls):
             builder.cx(controls, output)
 
-    # Pad the final unpaired term with the zero mixed term at mask zero.
-    low_masks = list(range(1, low_size)) + [0]
-    mixing = builder.alloc_qubits(2)
-    for left_mask, right_mask in zip(low_masks[::2], low_masks[1::2]):
+    def emit_pair(left_mask: int, right_mask: int) -> None:
         left_terms = mixed_anf[:, left_mask].copy()
         right_terms = mixed_anf[:, right_mask].copy() if right_mask else np.zeros_like(left_terms)
         pair_relations = _dependent_columns(
@@ -163,7 +170,7 @@ def build_paired_anf_circuit(
             left_terms[:, column] = right_terms[:, column] = False
         change_output_basis(pair_relations)
         if not right_mask:
-            with _monomial(builder, lo, left_mask) as low_control:
+            with low_monomial(left_mask) as low_control:
                 for j in range(width):
                     controls = high_controls(left_terms[:, j])
                     if len(controls):
@@ -171,10 +178,10 @@ def build_paired_anf_circuit(
                         builder.ccx(mixing[0], low_control, target[j])
                         toggle(controls, mixing[0])
             change_output_basis(pair_relations)
-            continue
+            return
         high_correction = np.zeros_like(pure_high)
         low_correction = np.zeros(width, dtype=bool)
-        with _monomial(builder, lo, left_mask) as low_left, _monomial(builder, lo, right_mask) as low_right:
+        with low_monomial(left_mask) as low_left, low_monomial(right_mask) as low_right:
             for j in range(width):
                 left = high_controls(left_terms[:, j])
                 right = high_controls(right_terms[:, j])
@@ -201,25 +208,44 @@ def build_paired_anf_circuit(
             if sources:
                 high_correction[:, column] = np.bitwise_xor.reduce(high_correction[:, sources], axis=1)
                 low_correction[column] = np.bitwise_xor.reduce(low_correction[sources])
-        pure_high ^= high_correction
+        pure_high[:] ^= high_correction
         pure_low[left_mask | right_mask] ^= low_correction
 
-    builder.free(mixing)
-    _mobius(pure_high, axis=0)
-    for j in range(width):
-        if pure_high[0, j]:
-            builder.x(target[j])
-        toggle(high_controls(pure_high[:, j]), target[j])
-    for left, right, result in reversed(high_steps):
-        builder.del_and(left, right, result)
-    builder.free(high_register)
+    high_cache_size = high_size - 1 - high_bits
+    low_cache_size = low_size - 1 - low_bits
+    cache_low = address_bits + width + high_cache_size + low_cache_size + 2 <= qubit_cap
+    low_cache = _cached_monomials(builder, lo, low_size) if cache_low else nullcontext(None)
+    with low_cache as low_monomials:
+        def low_monomial(mask: int):
+            if low_monomials is not None:
+                return nullcontext(low_monomials[mask])
+            return _monomial(builder, lo, mask)
 
-    _mobius(pure_low, axis=0)
-    with builder.unary_iteration(lo) as cursor:
-        for value, match in cursor:
-            selected = np.flatnonzero(pure_low[value])
-            if len(selected):
-                builder.cx(match, km.array([target[int(i)] for i in selected]))
+        with _cached_monomials(builder, hi, high_size) as high_monomials:
+            # Pair the final nonzero mask with the zero mixed term.
+            low_masks = list(range(1, low_size)) + [0]
+            mixing = builder.alloc_qubits(2)
+            for left_mask, right_mask in zip(low_masks[::2], low_masks[1::2]):
+                emit_pair(left_mask, right_mask)
+            builder.free(mixing)
+            _mobius(pure_high, axis=0)
+            for j in range(width):
+                if pure_high[0, j]:
+                    builder.x(target[j])
+                toggle(high_controls(pure_high[:, j]), target[j])
+
+        if low_monomials is not None:
+            for mask, control in low_monomials.items():
+                outputs = km.array([target[int(j)] for j in np.flatnonzero(pure_low[mask])])
+                if len(outputs):
+                    builder.cx(control, outputs)
+        else:
+            _mobius(pure_low, axis=0)
+            with builder.unary_iteration(lo) as cursor:
+                for value, match in cursor:
+                    outputs = km.array([target[int(j)] for j in np.flatnonzero(pure_low[value])])
+                    if len(outputs):
+                        builder.cx(match, outputs)
 
     change_output_basis(relations)
     circuit = builder.finish_circuit()
