@@ -103,3 +103,10 @@ The DFTHCSOS loaders are rebuilt with both monomial caches and shared-output pro
 304,200,395.29 to 277,135,897.93, and the combined estimate rises from 31.1152–31.2394 to 32.0967–32.2249 with the
 public-comparison InvSqrt and DQI circuits unchanged. Commands and verifier outputs are in
 [loader-round/README.md](loader-round/README.md).
+
+## Hybrid round
+
+Loader 0 is replaced by the public Apache-2.0 loader from family `f705b0f6df67` (243 instead of 305 Toffolis),
+the only public loader that also satisfies the full XOR contract. Chemistry cost falls to 274,782,463.38 and the
+combined estimate rises to 32.1881–32.3166. Details, credits and commands are in
+[hybrid-round/README.md](hybrid-round/README.md).
