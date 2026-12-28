@@ -96,3 +96,10 @@ OPENBLAS_NUM_THREADS=2 PYTHONPATH=kickmix:. ../.venv/bin/python -m verifiers.dft
 
 The geometric mean of the three sample-to-candidate cost ratios rises from
 1.9924 to 2.3994. The previous costs refer to the refit archive above.
+
+## Loader round
+
+The DFTHCSOS loaders are rebuilt with both monomial caches and shared-output products. Chemistry cost falls from
+304,200,395.29 to 277,135,897.93, and the combined estimate rises from 31.1152–31.2394 to 32.0967–32.2249 with the
+public-comparison InvSqrt and DQI circuits unchanged. Commands and verifier outputs are in
+[loader-round/README.md](loader-round/README.md).
