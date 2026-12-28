@@ -1,0 +1,38 @@
+[
+  {
+    "file": "invsqrt.kmb",
+    "sha256": "530d96b0a8bfa087845f45ce9cd39a42fd1e5fbd215db3cdb3e08ecf0362e662",
+    "static_toffoli_like": 1531,
+    "qubits": 36,
+    "unconditional": {
+      "CCX": 1289,
+      "t": 3,
+      "clifford": 2,
+      "CSWAP": 6,
+      "rotation": 33
+    },
+    "raw_floor": 46620,
+    "score_floor": 54571.62316683683,
+    "target": 49000.0,
+    "minimum_equivalent_savings_at_fixed_width": 154.767310189912,
+    "max_width_at_fixed_gate_floor": 32
+  },
+  {
+    "file": "quadratic.kmb",
+    "sha256": "a6fb02931336554e6c50b7958f3e9e6170205a89189d8534bacc0d04e3af2194",
+    "static_toffoli_like": 3680,
+    "qubits": 128,
+    "unconditional": {
+      "CCX": 3182,
+      "CSWAP": 498,
+      "rotation": 35,
+      "t": 1,
+      "clifford": 2
+    },
+    "raw_floor": 471040,
+    "score_floor": 501009.34314773546,
+    "target": 49000.0,
+    "minimum_equivalent_savings_at_fixed_width": 3531.3229933416833,
+    "max_width_at_fixed_gate_floor": 12
+  }
+]

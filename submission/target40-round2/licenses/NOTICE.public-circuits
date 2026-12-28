@@ -1,0 +1,10 @@
+VQCC Apache public circuits (manwithacat/vqcc-apache-public-circuits)
+Unchanged copies of public Apache-2.0 competition circuits; each row of manifest.csv names the notebook or dataset that published the exact file and its lineage, builder first.
+
+Upstream NOTICE files (Apache-2.0, reproduced verbatim; builders are credited first):
+
+--- Syed Asad Ali: own-circuit portfolio builders (46-qubit inverse square root, DQI decoder, chemistry)
+    from https://www.kaggle.com/datasets/syed3000/vqcc-own-circuit-portfolio (version 12, invsqrt_source_zip, dqi_source_zip, dfthcsos_source_zip)
+
+Copyright 2026 Syed Asad Ali. Licensed under Apache-2.0.
+Credits: Syed Asad Ali, working with a team of AI agents (GPT-6 Astra Pro, Gemini 4 Argon, Fable 5.2, Mythos 5.2 and Opus 5.5), with Claude Science supporting the research.
