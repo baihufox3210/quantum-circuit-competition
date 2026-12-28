@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from functools import lru_cache
 from pathlib import Path
 import shutil
 
@@ -52,6 +53,88 @@ def _dependent_columns(table: np.ndarray) -> list[tuple[int, list[int]]]:
         else:
             relations.append((index, [i for i in range(index) if sources & (1 << i)]))
     return relations
+
+
+def _slice_ranks(slices: np.ndarray, width: int) -> np.ndarray:
+    """Return the GF(2) rank of each row of packed vectors."""
+    rest = slices.copy()
+    ranks = np.zeros(len(rest), dtype=int)
+    used = np.zeros(rest.shape, dtype=bool)
+    index = np.arange(len(rest))
+    for bit in range(width):
+        selected = ((rest >> np.uint64(bit)) & np.uint64(1)).astype(bool)
+        candidates = selected & ~used
+        found, pivot = candidates.any(axis=1), candidates.argmax(axis=1)
+        vectors = np.where(found, rest[index, pivot], np.uint64(0))
+        selected[index, pivot] = False
+        rest ^= np.where(selected, vectors[:, None], np.uint64(0))
+        used[index[found], pivot[found]] = True
+        ranks += found
+    return ranks
+
+
+def _low_basis(mixed: np.ndarray) -> list[tuple[int, int]]:
+    """Choose low functions whose paired products need the fewest outputs.
+
+    Each entry is a pair of monomial sets, as bit masks over the nonzero low
+    masks: the slices to add for the high coefficients, and the monomials to
+    add for the matching low function. Consecutive entries form a pair.
+    """
+    _, low_size, width = mixed.shape
+    count = low_size - 1
+    packed = (mixed[:, 1:].astype(np.uint64) << np.arange(width, dtype=np.uint64)).sum(
+        axis=2, dtype=np.uint64)
+    slices = np.zeros((1 << count, len(mixed)), dtype=np.uint64)
+    for i in range(count):
+        slices[1 << i:2 << i] = slices[:1 << i] ^ packed[:, i]
+    ranks = _slice_ranks(slices, width)
+
+    chosen: list[int] = []
+    echelon: dict[int, int] = {}
+    for candidate in np.argsort(ranks[1:], kind="stable") + 1:
+        value = int(candidate)
+        while value and value.bit_length() in echelon:
+            value ^= echelon[value.bit_length()]
+        if value:
+            echelon[value.bit_length()] = value
+            chosen.append(int(candidate))
+            if len(chosen) == count:
+                break
+
+    left, right = np.triu_indices(count, 1)
+    joint = np.zeros((count, count), dtype=int)
+    joint[left, right] = _slice_ranks(
+        np.concatenate((slices[np.array(chosen)[left]], slices[np.array(chosen)[right]]), axis=1), width)
+
+    @lru_cache(maxsize=None)
+    def pairing(remaining: int) -> tuple[int, tuple[int, ...]]:
+        if not remaining:
+            return 0, ()
+        first = (remaining & -remaining).bit_length() - 1
+        rest = remaining ^ (1 << first)
+        options = []
+        if remaining.bit_count() % 2:
+            cost, order = pairing(rest)
+            options.append((cost + int(ranks[chosen[first]]), (*order, first)))
+        for second in range(first + 1, count):
+            if rest >> second & 1:
+                cost, order = pairing(rest ^ (1 << second))
+                options.append((cost + int(joint[first, second]), (first, second, *order)))
+        return min(options)
+
+    order = pairing((1 << count) - 1)[1]
+    # Invert the basis matrix to find the low function for each slice sum.
+    rows = [chosen[i] | (1 << (count + position)) for position, i in enumerate(order)]
+    for bit in range(count):
+        pivot = next(i for i in range(bit, count) if rows[i] >> bit & 1)
+        rows[bit], rows[pivot] = rows[pivot], rows[bit]
+        for i in range(count):
+            if i != bit and rows[i] >> bit & 1:
+                rows[i] ^= rows[bit]
+    return [
+        (chosen[i], sum((rows[m] >> (count + position) & 1) << m for m in range(count)))
+        for position, i in enumerate(order)
+    ]
 
 
 @contextmanager
@@ -108,7 +191,7 @@ def _cached_monomials(
 
 def build_paired_anf_circuit(
     delta: np.ndarray, brot: int, *, low_bits: int = 6, qubit_cap: int = 128,
-    compress_outputs: bool = False,
+    compress_outputs: bool = False, low_basis: bool = False,
 ) -> km.Circuit:
     """Return the full XOR oracle for one angle batch."""
     num_rows, batch_size = delta.shape
@@ -135,6 +218,15 @@ def build_paired_anf_circuit(
     pure_low[0] = False
     mixed = by_low ^ by_low[0]
     mixed[:, 0] = False
+    low_functions = {mask: [mask] for mask in range(1, low_size)}
+    if low_basis:
+        # A free CNOT basis change replaces the low monomials by sums of them.
+        basis = _low_basis(mixed)
+        slices = mixed.copy()
+        for index, (sources, monomials) in enumerate(basis, start=1):
+            members = [m + 1 for m in range(low_size - 1) if sources >> m & 1]
+            mixed[:, index] = np.bitwise_xor.reduce(slices[:, members], axis=1)
+            low_functions[index] = [m + 1 for m in range(low_size - 1) if monomials >> m & 1]
     mixed_anf = mixed.copy()
     _mobius(mixed_anf, axis=0)
 
@@ -160,6 +252,16 @@ def build_paired_anf_circuit(
         if len(controls):
             builder.cx(controls, output)
 
+    def emit_single(controls: km.array, low: km.array, output: km.q) -> None:
+        toggle(controls, mixing[0])
+        if len(low) == 1:
+            builder.ccx(mixing[0], low[0], output)
+        else:
+            builder.cx(low, mixing[1])
+            builder.ccx(mixing[0], mixing[1], output)
+            builder.cx(low, mixing[1])
+        toggle(controls, mixing[0])
+
     def emit_pair(left_mask: int, right_mask: int) -> None:
         left_terms = mixed_anf[:, left_mask].copy()
         right_terms = mixed_anf[:, right_mask].copy() if right_mask else np.zeros_like(left_terms)
@@ -170,18 +272,16 @@ def build_paired_anf_circuit(
             left_terms[:, column] = right_terms[:, column] = False
         change_output_basis(pair_relations)
         if not right_mask:
-            with low_monomial(left_mask) as low_control:
+            with low_function(left_mask) as low_left:
                 for j in range(width):
                     controls = high_controls(left_terms[:, j])
                     if len(controls):
-                        toggle(controls, mixing[0])
-                        builder.ccx(mixing[0], low_control, target[j])
-                        toggle(controls, mixing[0])
+                        emit_single(controls, low_left, target[j])
             change_output_basis(pair_relations)
             return
         high_correction = np.zeros_like(pure_high)
         low_correction = np.zeros(width, dtype=bool)
-        with low_monomial(left_mask) as low_left, low_monomial(right_mask) as low_right:
+        with low_function(left_mask) as low_left, low_function(right_mask) as low_right:
             for j in range(width):
                 left = high_controls(left_terms[:, j])
                 right = high_controls(right_terms[:, j])
@@ -199,27 +299,31 @@ def build_paired_anf_circuit(
                     high_correction[:, j] = mixed[:, left_mask, j] & mixed[:, right_mask, j]
                     low_correction[j] = True
                 elif len(left) or len(right):
-                    controls, low_control = (left, low_left) if len(left) else (right, low_right)
-                    toggle(controls, mixing[0])
-                    builder.ccx(mixing[0], low_control, target[j])
-                    toggle(controls, mixing[0])
+                    emit_single(*((left, low_left) if len(left) else (right, low_right)), target[j])
         change_output_basis(pair_relations)
         for column, sources in pair_relations:
             if sources:
                 high_correction[:, column] = np.bitwise_xor.reduce(high_correction[:, sources], axis=1)
                 low_correction[column] = np.bitwise_xor.reduce(low_correction[sources])
         pure_high[:] ^= high_correction
-        pure_low[left_mask | right_mask] ^= low_correction
+        for left_monomial in low_functions[left_mask]:
+            for right_monomial in low_functions[right_mask]:
+                pure_low[left_monomial | right_monomial] ^= low_correction
 
     high_cache_size = high_size - 1 - high_bits
     low_cache_size = low_size - 1 - low_bits
     cache_low = address_bits + width + high_cache_size + low_cache_size + 2 <= qubit_cap
+    if low_basis and not cache_low:
+        raise ValueError("The low basis change needs room for the low monomial cache.")
     low_cache = _cached_monomials(builder, lo, low_size) if cache_low else nullcontext(None)
     with low_cache as low_monomials:
-        def low_monomial(mask: int):
+        @contextmanager
+        def low_function(index: int) -> Iterator[km.array]:
             if low_monomials is not None:
-                return nullcontext(low_monomials[mask])
-            return _monomial(builder, lo, mask)
+                yield km.array([low_monomials[mask] for mask in low_functions[index]])
+            else:
+                with _monomial(builder, lo, index) as control:
+                    yield km.array([control])
 
         with _cached_monomials(builder, hi, high_size) as high_monomials:
             # Pair the final nonzero mask with the zero mixed term.
@@ -262,13 +366,15 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=5)
     parser.add_argument("--low-bits", type=int, default=6)
     parser.add_argument("--compress-outputs", action="store_true")
+    parser.add_argument("--low-basis", action="store_true",
+                        help="choose low-address functions that minimize the paired products")
     args = parser.parse_args()
     words = load_angle_words(args.factorization)
     if not 1 <= args.brot <= 63 or np.any(words >= (1 << args.brot)):
         parser.error("angle words must fit within brot bits")
     circuits = [
         build_paired_anf_circuit(delta, args.brot, low_bits=args.low_bits,
-                                 compress_outputs=args.compress_outputs)
+                                 compress_outputs=args.compress_outputs, low_basis=args.low_basis)
         for delta in batch_deltas(words, args.batch_size)
     ]
     write_kmx_family(circuits, args.output, format="kmb")

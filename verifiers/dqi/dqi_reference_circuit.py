@@ -125,8 +125,20 @@ class ProosAndZalkaDecoder:
             self._synchronized_eea(builder, *eea, n_iters=n_iters, is_adjoint=False)
         with builder.mark('chien_forney_mbuc'):
             self._chien_search_and_forney_mbuc(builder, reg_b, error_mbuc, n_b, n_B)
+        # Flip flag and advance counter so the adjoint starts in c3 with
+        # flag=0 (in-progress) rather than c0 with flag=1 (done).
+        # The forward c3 ended with flag=1, counter=0 (swap-complete).
+        # Adjoint c3 needs flag=0 (in-progress), counter=3 (c3 active).
+        builder.x(flag)
+        builder.x(counter[0])
+        builder.x(counter[1])
         with builder.mark('reverse_eea'):
             self._synchronized_eea(builder, *eea, n_iters=n_iters, is_adjoint=True)
+        # Undo the flag/counter inversion so the verification gates see the
+        # original polarity.
+        builder.x(flag)
+        builder.x(counter[0])
+        builder.x(counter[1])
         with builder.mark('uncompute_initial_shift'):
             self._initial_shift_loop(builder, reg_a, n_A, is_adjoint=True)
 
@@ -178,9 +190,6 @@ class ProosAndZalkaDecoder:
 
                 is_c3 = builder.alloc_qubits(1)[0]
                 builder.init_and(counter[0], counter[1], is_c3)
-                if is_adjoint:
-                    self._update_halting_counter(builder, n_A, n_B, n_b, halting_counter,
-                                                 flag, is_c3, is_adjoint=True)
 
                 is_hc_zero = builder.alloc_qubits(1)[0]
                 builder.flip_if_equal(halting_counter, 0, target=is_hc_zero)
@@ -188,7 +197,8 @@ class ProosAndZalkaDecoder:
 
                 steps = [
                     lambda: self._update_flag(builder, reg_b, n_A, n_B, n_a, n_b, n_q,
-                                              flag, ctrl),
+                                              flag, ctrl,
+                                              is_adjoint=is_adjoint),
                     lambda: self._multiply_and_add_or_sub(builder, reg_a, reg_b, n_A, n_a,
                                                           n_q, ctrl, it,
                                                           is_adjoint=is_adjoint),
@@ -206,9 +216,8 @@ class ProosAndZalkaDecoder:
                 builder.flip_if_equal(halting_counter, 0, target=is_hc_zero)
                 builder.free(is_hc_zero)
 
-                if not is_adjoint:
-                    self._update_halting_counter(builder, n_A, n_B, n_b, halting_counter,
-                                                 flag, is_c3, is_adjoint=False)
+                self._update_halting_counter(builder, n_A, n_B, n_b, halting_counter,
+                                             flag, is_c3, is_adjoint=is_adjoint)
                 builder.del_and(counter[0], counter[1], is_c3)
                 builder.free(is_c3)
                 if not is_adjoint:
@@ -249,7 +258,8 @@ class ProosAndZalkaDecoder:
 
     def _update_flag(self, builder: km.CircuitBuilder, reg_b: Sequence[km.array],
                      n_A: km.array, n_B: km.array, n_a: km.array, n_b: km.array,
-                     n_q: km.array, flag, ctrl) -> None:
+                     n_q: km.array, flag, ctrl, *,
+                     is_adjoint: bool = False) -> None:
         """Toggles `flag` when the active EEA sub-step reaches its termination condition."""
         with builder.mark('update_flag'):
             c0, c1, c2, c3 = ctrl
@@ -284,7 +294,10 @@ class ProosAndZalkaDecoder:
 
             # Sub-step 3 finishes once all quotient terms are applied.
             builder.flip_if_equal(n_a, n_b, target=flag, control=c3)
-            builder.flip_if_equal(n_q, 1, target=flag, control=c3)
+            # Forward: n_q decrements 3→2→1→0, flag fires at n_q = 1.
+            # Adjoint: n_q increments 0→1→2→3, flag fires at n_q = 3.
+            limit = 3 if is_adjoint else 1
+            builder.flip_if_equal(n_q, limit, target=flag, control=c3)
 
             builder.free(aux)
 
@@ -465,7 +478,7 @@ class ProosAndZalkaDecoder:
 
             sign = -1 if is_adjoint else 1
             updates = [
-                [(n_q, 1, c0_hc), (n_B, -1, c0_nf)],
+                [(n_q, 3, c0_hc), (n_B, -1, c0_nf)],
                 [(n_B, -1, c1_hc)],
                 [(n_b, 1, c2_hc)],
                 [(n_b, 1, c3_nf), (n_q, -1, c3_hc)],

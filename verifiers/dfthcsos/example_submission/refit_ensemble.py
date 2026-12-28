@@ -148,21 +148,33 @@ def main() -> None:
     parser.add_argument("--orbital-regularization", type=float,
                         help="Compress in orbital space before optimizing column rotations.")
     parser.add_argument("--brot", type=int, default=12, help="Precision of the source angle words.")
+    parser.add_argument(
+        "--verify-improvement", action="store_true",
+        help="Write output only if the verifier accepts its accuracy and Lambda decreases.",
+    )
     args = parser.parse_args()
     with np.load(args.source, allow_pickle=False) as source:
         factorization = dict(source)
     if args.sweeps < 0:
         parser.error("The sweep count must be nonnegative.")
+    if not 1 <= args.brot <= 63:
+        parser.error("Precision must be between 1 and 63 bits.")
+    if args.verify_improvement:
+        from ..verify import evaluate_words, load_inputs, passes_accuracy
+
+        words = factorization["angle_words"]
+        edges = factorization["tree_edges"]
+        baseline_metrics = evaluate_words(load_inputs(factorization), words, edges, args.brot)
     if args.orbital_regularization is not None:
         from ..scoreinfra.dfthc_math import reconstruct_u_vectors
 
         if not np.isfinite(args.orbital_regularization) or args.orbital_regularization < 0:
             parser.error("The orbital regularization must be finite and nonnegative.")
-        if not 1 <= args.brot <= 63 or not 1 <= args.columns <= factorization["W"].shape[-1]:
-            parser.error("Invalid source precision or retained column count.")
+        if not 1 <= args.columns <= factorization["W"].shape[-1]:
+            parser.error("Invalid retained column count.")
         vector_shape = factorization["U"].shape
-        words = factorization["angle_words"][vector_shape[-1]:]
-        vectors = reconstruct_u_vectors(words / (1 << (args.brot - 1)),
+        vector_words = factorization["angle_words"][vector_shape[-1]:]
+        vectors = reconstruct_u_vectors(vector_words / (1 << (args.brot - 1)),
                                         factorization["tree_edges"]).reshape(vector_shape)
         factorization["W"], factorization["H2_I"] = compress_in_orbital_space(
             factorization["W"].astype(np.float64), factorization["H2_I"].astype(np.float64),
@@ -171,6 +183,15 @@ def main() -> None:
         factorization["W"], factorization["H2_I"] = refit_ensemble(
             factorization["W"], factorization["H2_I"], args.columns, args.sweeps,
             rotation_search=args.rotation_search)
+    if args.verify_improvement:
+        metrics = evaluate_words(load_inputs(factorization), words, edges, args.brot)
+        print(
+            f"Lambda {baseline_metrics['Lambda']:.9f} -> {metrics['Lambda']:.9f}, "
+            f"lambda_eff {baseline_metrics['lambda_eff']:.9f} -> {metrics['lambda_eff']:.9f}, "
+            f"errors {1e3 * metrics['error_1']:.6f}, {1e3 * metrics['error_2']:.6f} mHa"
+        )
+        if not passes_accuracy(metrics) or not metrics["Lambda"] < baseline_metrics["Lambda"]:
+            parser.exit(1, "Refit must pass the accuracy gates and reduce Lambda.\n")
     np.savez_compressed(args.output, **factorization)
 
 
