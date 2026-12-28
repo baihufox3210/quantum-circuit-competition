@@ -1,0 +1,16 @@
+{"k": 0, "toffolis": 305, "planned": 305, "products": 225, "qubits": 128}
+{"k": 1, "toffolis": 305, "planned": 305, "products": 225, "qubits": 128}
+{"k": 2, "toffolis": 260, "planned": 260, "products": 180, "qubits": 128}
+{"k": 3, "toffolis": 253, "planned": 253, "products": 173, "qubits": 128}
+{"k": 4, "toffolis": 260, "planned": 260, "products": 180, "qubits": 128}
+{"k": 5, "toffolis": 305, "planned": 305, "products": 225, "qubits": 128}
+{"k": 6, "toffolis": 260, "planned": 260, "products": 180, "qubits": 128}
+{"k": 7, "toffolis": 305, "planned": 305, "products": 225, "qubits": 128}
+{"k": 8, "toffolis": 260, "planned": 260, "products": 180, "qubits": 128}
+{"k": 9, "toffolis": 253, "planned": 253, "products": 173, "qubits": 128}
+{"k": 10, "toffolis": 253, "planned": 253, "products": 173, "qubits": 128}
+{"k": 11, "toffolis": 305, "planned": 305, "products": 225, "qubits": 128}
+{"k": 12, "toffolis": 260, "planned": 260, "products": 180, "qubits": 128}
+{"k": 13, "toffolis": 253, "planned": 253, "products": 173, "qubits": 128}
+{"k": 14, "toffolis": 253, "planned": 253, "products": 173, "qubits": 128}
+{"circuits": 15, "toffolis_per_pass": 4090, "max_qubits": 128}
