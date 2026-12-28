@@ -1,0 +1,23 @@
+{
+ "pid": 197600,
+ "affinity": [
+  0
+ ],
+ "arguments": [
+  "--src",
+  "/mnt/nexus/Projects/quantum-competition/data/submission/strategy-round/dqi/qv2-m4/build/src",
+  "--official",
+  "/mnt/nexus/Projects/quantum-competition/data/submission/strategy-round/dqi/qv2-m4/repo/official/2026-10-27",
+  "--out",
+  "/mnt/nexus/Projects/quantum-competition/data/submission/strategy-round/dqi/qv2-m4/build",
+  "--unconditional-scalar",
+  "--cut",
+  "15",
+  "--base",
+  "joint",
+  "--variant",
+  "timed-mask",
+  "--consume-units",
+  "--fuse-phase"
+ ]
+}

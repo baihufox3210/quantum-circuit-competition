@@ -1,0 +1,7 @@
+{
+  "status": "PASS",
+  "circuits": 15,
+  "addresses": 3976,
+  "patterns_per_address": 68,
+  "verified_shots": 4055520
+}
