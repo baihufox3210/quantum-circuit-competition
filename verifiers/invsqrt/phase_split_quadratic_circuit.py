@@ -24,6 +24,7 @@ MANTISSA_BITS = 21
 INTERVAL_BITS = 8
 SCALES = (28, 20, 9)
 FRACTION_BITS = SCALES[0] + EXPONENT_BITS
+RIPPLE_TAIL_BITS = 8
 
 
 def _coefficient_table(scales: tuple[int, int, int] = SCALES) -> list[list[int]]:
@@ -108,6 +109,79 @@ def _phase(
     builder.free(padding)
 
 
+def _controlled_ripple_row(
+    builder: km.CircuitBuilder,
+    control: km.q,
+    terms: list[tuple[km.q, int]],
+    target: km.array,
+    *,
+    inverse: bool,
+) -> None:
+    """Use an in-place carry prefix followed by a small temporary-product adder.
+
+    The prefix computes carries unconditionally and conditions the sum bits
+    during their erasure. It uses the majority and unmajority steps from
+    Cuccaro et al. (quant-ph/0410184).
+    """
+    low = terms[0][1]
+    source = km.array([qubit for qubit, _ in terms])
+    accumulator = target[low:]
+    tail_width = min(RIPPLE_TAIL_BITS, len(accumulator) - 2)
+    if tail_width < 4:
+        tail_width = 0
+    prefix_width = len(accumulator) - (tail_width or 1)
+    needed_addends = prefix_width if tail_width else len(accumulator)
+    padding = builder.alloc_qubits(max(0, needed_addends - len(source)))
+    addends = source + padding
+    first_carry = builder.alloc_qubits(1)
+    if inverse:
+        builder.x(accumulator)
+
+    builder.init_and(addends[0], accumulator[0], first_carry[0])
+    carries = first_carry + addends[1:prefix_width]
+    for i in range(1, prefix_width):
+        carry = carries[i - 1]
+        builder.cx(addends[i], accumulator[i])
+        builder.cx(addends[i], carry)
+        builder.ccx(accumulator[i], carry, addends[i])
+
+    if tail_width:
+        products = builder.alloc_qubits(tail_width + 1)
+        sentinel = builder.alloc_qubits(1)
+        tail_addends = carries[-1:] + addends[prefix_width:]
+        used_products = products[:len(tail_addends)]
+        builder.init_and(control, tail_addends, used_products)
+        # The low bit starts at 1 so that adding products[0] propagates
+        # the incoming carry directly into the tail of the accumulator.
+        builder.x(sentinel)
+        builder.iadd(products, target=sentinel + accumulator[prefix_width:])
+        builder.cx(products[0], sentinel[0])
+        builder.x(sentinel)
+        builder.del_and(control, tail_addends, used_products)
+        builder.free(sentinel)
+        builder.free(products)
+    else:
+        builder.cx(carries[-1], addends[-1])
+        builder.ccx(control, addends[-1], accumulator[-1])
+        builder.cx(carries[-1], addends[-1])
+
+    for i in reversed(range(1, prefix_width)):
+        carry = carries[i - 1]
+        builder.ccx(accumulator[i], carry, addends[i])
+        builder.cx(addends[i], carry)
+        builder.cx(addends[i], accumulator[i])
+        builder.cx(carry, addends[i])
+        builder.ccx(control, addends[i], accumulator[i])
+        builder.cx(carry, addends[i])
+
+    builder.del_and(addends[0], accumulator[0], first_carry[0])
+    builder.ccx(control, addends[0], accumulator[0])
+    if inverse:
+        builder.x(accumulator)
+    builder.free(first_carry)
+    builder.free(padding)
+
+
 def _truncated_product(
     builder: km.CircuitBuilder,
     x: km.array,
@@ -118,6 +192,7 @@ def _truncated_product(
     scale_delta: int,
     inverse: bool,
     clean_target: bool,
+    compact_carry: bool = False,
 ) -> None:
     """Add the correction into zero, or subtract the inner product in Horner form."""
     rows = []
@@ -145,6 +220,8 @@ def _truncated_product(
             targets = km.array([target[i] for _, i in terms])
             operation = builder.del_and if inverse else builder.init_and
             operation(control, sources, targets)
+        elif compact_carry:
+            _controlled_ripple_row(builder, control, terms, target[:width], inverse=inverse)
         else:
             _add_row(
                 builder, inverse, control, terms, target[:width], scratch,
@@ -169,7 +246,7 @@ def _normalize_measured(builder: km.CircuitBuilder, inverse: bool,
 
 
 def build_circuit(*, measured_normalization: bool = False,
-                  curvature_bits: int = SCALES[2]) -> km.Circuit:
+                  curvature_bits: int = SCALES[2], compact_carry: bool = False) -> km.Circuit:
     """Construct the submitted circuit for the 22-bit benchmark."""
     builder = km.CircuitBuilder()
     x = builder.create_quantum_register(MANTISSA_BITS + 1, name='x')
@@ -226,10 +303,11 @@ def build_circuit(*, measured_normalization: bool = False,
         builder.free(scratch)
 
     def update_correction(correction: km.array, inverse: bool) -> None:
-        scratch = builder.alloc_qubits(len(correction))
+        scratch = builder.alloc_qubits(0 if compact_carry else len(correction))
         _truncated_product(
             builder, x, slope, correction, scratch,
             scale_delta=SCALES[0] - SCALES[1], inverse=inverse, clean_target=True,
+            compact_carry=compact_carry,
         )
         builder.free(scratch)
 
@@ -264,9 +342,10 @@ def main() -> None:
     parser.add_argument('output')
     parser.add_argument('--measured-normalization', action='store_true')
     parser.add_argument('--curvature-bits', type=int, choices=(8, 9), default=SCALES[2])
+    parser.add_argument('--compact-carry', action='store_true')
     args = parser.parse_args()
     circuit = build_circuit(measured_normalization=args.measured_normalization,
-                            curvature_bits=args.curvature_bits)
+                            curvature_bits=args.curvature_bits, compact_carry=args.compact_carry)
     circuit.to_file(args.output, format='kmb')
     print(f'{circuit.num_qubits} qubits, {circuit.operation_statistics().num_toffoli_like} Toffolis')
 
