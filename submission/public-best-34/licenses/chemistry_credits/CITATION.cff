@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "Cite this notebook for the compiler and checks. See NOTICE for upstream circuits."
+title: "Sparse affine sweep and phase certificates for 15 chemistry loaders"
+authors:
+  - family-names: "Lavrentev"
+    given-names: "Vladislav"
+    website: "https://www.kaggle.com/lightningv08"
+version: "22"
+url: "https://www.kaggle.com/code/lightningv08/33-63281-inverse-sqrt-9-masks-phase-reuse"

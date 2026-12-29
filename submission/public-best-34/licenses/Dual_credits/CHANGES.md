@@ -1,0 +1,1 @@
+Original circuit builder — Syed Asad Ali. Areeb Ali early phase decoder derived from Atakan Aldemir One Square, Balanced Carry phase offsets on Atakan One Square V3 inverse, loaders 9 and 13 by youichwada via G131 and banany338, Kaliden C10 loader family with new linear synthesis and coefficient update.
