@@ -269,7 +269,7 @@ def _anf(values: np.ndarray) -> np.ndarray:
 
 def build_shared_product_circuit(
     delta: np.ndarray, brot: int, *, block_size: int = 0, seed: int = 0, tries: int = 8,
-    qubit_cap: int = 128,
+    qubit_cap: int = 128, decompose_fn=decompose,
 ) -> km.Circuit:
     num_rows, batch_size = delta.shape
     address_bits = (num_rows - 1).bit_length()
@@ -286,7 +286,7 @@ def build_shared_product_circuit(
     filler = F[:, :1] ^ F[:1, :] ^ F[:1, :1]
     F[~valid] = filler[~valid]
 
-    products = decompose(F, valid, block_size=block_size, seed=seed, tries=tries)
+    products = decompose_fn(F, valid, block_size=block_size, seed=seed, tries=tries)
 
     # Exact accumulation of the products; the remainder must be separable.
     E = np.zeros_like(F)
