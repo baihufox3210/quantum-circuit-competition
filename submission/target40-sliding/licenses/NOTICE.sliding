@@ -1,0 +1,7 @@
+The local sliding loader compiler uses the mixed-product identity credited to
+wahyurahmaniar in submission/strategy-round/dfthcsos/C45_INPUT.md. Analysis of
+the Apache-2.0 public slot 0 (NOTICE.slot0, hybrid-round README) informed the
+use of CNOT parity controls on selection wires and the sliding release of
+temporary functions. The compiler synthesizes controls from the C45 words.
+The distributed slot 0 binary is the unchanged public artifact.
+Original Apache-2.0 notices and license are retained in this directory.

@@ -1,0 +1,26 @@
+{
+  "status": "PASS",
+  "method": "Boolean polynomials over all target bits and fresh HMR outcomes",
+  "circuits": 15,
+  "addresses": 1219,
+  "target_bits_per_circuit": 35,
+  "hmr_per_circuit": [
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148,
+    148
+  ],
+  "submission_sha256": "23437ad74b4064c76ce32b96f588a5f2e3136aa5564d69e42f77aa935a7a9efc",
+  "angle_words_sha256": "43431f10f8914fa54b37136235560e7a65f0cd0b5cabf581e3848d3473b18fa1"
+}
